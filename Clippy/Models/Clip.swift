@@ -32,17 +32,56 @@ struct Clip: Identifiable, Codable, Equatable {
     let duration: TimeInterval
     let fileName: String
     var title: String
+    /// Per-app audio recorded alongside the clip, one audio file each, so app volumes can be changed after clipping.
+    var audioStems: [ClipAudioStem]?
+    /// Non-destructive edits (trim and volumes). The original file is never modified.
+    var edit: ClipEdit?
+    /// Set once the clip has been uploaded to clippy.asia.
+    var upload: ClipUploadInfo?
 
     var fileURL: URL {
         ClipStorage.libraryDirectory.appendingPathComponent(fileName)
     }
 
-    init(id: UUID = UUID(), createdAt: Date = Date(), duration: TimeInterval, fileName: String, title: String? = nil) {
+    var stemsDirectory: URL {
+        ClipStorage.libraryDirectory.appendingPathComponent("\((fileName as NSString).deletingPathExtension).stems", isDirectory: true)
+    }
+
+    var availableStems: [ClipAudioStem] {
+        (audioStems ?? []).filter { FileManager.default.fileExists(atPath: stemsDirectory.appendingPathComponent($0.fileName).path) }
+    }
+
+    func stemURL(_ stem: ClipAudioStem) -> URL {
+        stemsDirectory.appendingPathComponent(stem.fileName)
+    }
+
+    /// The trim range in seconds, clamped to the recorded duration.
+    var trimRange: ClosedRange<TimeInterval> {
+        guard let edit else { return 0...duration }
+        let start = min(max(0, edit.trimStart), duration)
+        let end = min(max(start, edit.trimEnd), duration)
+        return start...end
+    }
+
+    var effectiveDuration: TimeInterval {
+        trimRange.upperBound - trimRange.lowerBound
+    }
+
+    var isEdited: Bool {
+        guard let edit else { return false }
+        return !edit.isNeutral(forDuration: duration)
+    }
+
+    /// The UUID as it appears in clippy.asia links.
+    var shareID: String { id.uuidString.lowercased() }
+
+    init(id: UUID = UUID(), createdAt: Date = Date(), duration: TimeInterval, fileName: String, title: String? = nil, audioStems: [ClipAudioStem]? = nil) {
         self.id = id
         self.createdAt = createdAt
         self.duration = duration
         self.fileName = fileName
         self.title = title ?? Self.defaultTitle(for: createdAt)
+        self.audioStems = audioStems
     }
 
     static func defaultTitle(for date: Date) -> String {
@@ -51,6 +90,49 @@ struct Clip: Identifiable, Codable, Equatable {
         formatter.timeStyle = .short
         return "Clip · \(formatter.string(from: date))"
     }
+}
+
+/// One app's audio, captured on its own so its volume can be changed after the clip is made.
+struct ClipAudioStem: Codable, Equatable, Identifiable, Hashable {
+    /// "app:<bundle id>" for a single app, or "other" for every app without its own stem.
+    let id: String
+    let name: String
+    let bundleID: String?
+    let fileName: String
+}
+
+/// Keys used for volume levels in `ClipEdit.volumes`.
+enum ClipAudioKey {
+    static let system = "system"
+    static let microphone = "mic"
+}
+
+struct ClipEdit: Codable, Equatable {
+    var trimStart: TimeInterval
+    var trimEnd: TimeInterval
+    /// Linear gain per audio source, 0...2 (1 = unchanged). Missing keys mean 1.
+    var volumes: [String: Float]
+
+    static let maxVolume: Float = 2
+
+    static func neutral(for duration: TimeInterval) -> ClipEdit {
+        ClipEdit(trimStart: 0, trimEnd: duration, volumes: [:])
+    }
+
+    func volume(for key: String) -> Float {
+        volumes[key] ?? 1
+    }
+
+    func isNeutral(forDuration duration: TimeInterval) -> Bool {
+        trimStart <= 0.01 && trimEnd >= duration - 0.01 && volumes.values.allSatisfy { abs($0 - 1) < 0.001 }
+    }
+}
+
+struct ClipUploadInfo: Codable, Equatable {
+    var pageURL: String
+    /// Secret returned by the server on first upload; needed to replace the upload later.
+    var token: String
+    var uploadedAt: Date
 }
 
 struct HotkeyBinding: Codable, Equatable {

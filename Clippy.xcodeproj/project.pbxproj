@@ -10,6 +10,7 @@
 		09C0A62F1603C0E7D23A568B /* clip.wav in Resources */ = {isa = PBXBuildFile; fileRef = 63EBCCDC60EE3BC764B001CC /* clip.wav */; };
 		0C129BB54E949CB49F7065C9 /* ClippyDebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26BB7EBCDF7084F556D25C62 /* ClippyDebugLog.swift */; };
 		134C0AC2EC609B81522ED3A9 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2AE5DE61144610D3BAEAABF /* LibraryView.swift */; };
+		314A0FABA05F8271A6952995 /* AppAudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E873AEC73F45A6C8C084822 /* AppAudioCapture.swift */; };
 		32ECD3D53E8BA5E1139E204C /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA790D5D4707CB8BCBBCB251 /* Theme.swift */; };
 		41DF1C1A7BAD4A5AE78988D9 /* ClipCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BBCDF099C85D34ED0B0D606 /* ClipCard.swift */; };
 		44B42A2C8A96F65AA40E5348 /* SoundPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87DDE5CA00382C278600138F /* SoundPlayer.swift */; };
@@ -17,6 +18,7 @@
 		4E52AB23E9C8163C8DE62231 /* ClippyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ADB129CD6DAA5BCD523CCE6 /* ClippyApp.swift */; };
 		4F548384D84DE0D07175B9C4 /* DisplayManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99E278FEF9033D565B1C7088 /* DisplayManager.swift */; };
 		5B0D7A684CDED8B4C58686F8 /* ClipDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F9560D6411D7FB7410687F /* ClipDetailView.swift */; };
+		5D9B9B7F98E701645E9AFAA6 /* ClipUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5B6B95FAF07A118FDAC129 /* ClipUploader.swift */; };
 		66BFDECD6611B8F87F73D82B /* ClipExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 603764512FDC23A115801A2D /* ClipExporter.swift */; };
 		79D668C6E0446411B4144FE4 /* AudioDeviceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 291705F3D4F90AE01D950B7E /* AudioDeviceManager.swift */; };
 		7AAB2332533BEE6AA1AD10E9 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A213587C2549D0EB8D0C0F0 /* SettingsView.swift */; };
@@ -33,6 +35,7 @@
 		C5EB68DCFC5B776E0B7AC0A0 /* CaptureSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05B4B9B75431B0684C461CB7 /* CaptureSettings.swift */; };
 		C6EEA3D25EDC4CADD458E193 /* Clip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B1CF2C552DD6E18AB860C5 /* Clip.swift */; };
 		C91FA82E8764A83D204AACF8 /* RecorderDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95E4F7684DF9D26F03004FF7 /* RecorderDiagnostics.swift */; };
+		D209DB5C025435246522FFE9 /* ClipRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C5BC3D93A81295794B1040E /* ClipRenderer.swift */; };
 		E5CB53DBDF0EE0A693A16179 /* HotkeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 196FA5A62A380F48651D7D04 /* HotkeyManager.swift */; };
 		F4FD5C495709DF884F07A364 /* AppCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = D95CB99516DECBD7C3592452 /* AppCoordinator.swift */; };
 /* End PBXBuildFile section */
@@ -52,12 +55,15 @@
 		47CBDFBAF7CC995C80DDFD1E /* Clippy.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Clippy.entitlements; sourceTree = "<group>"; };
 		47CFD7865F611C5CD33878E4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		4A213587C2549D0EB8D0C0F0 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		4D5B6B95FAF07A118FDAC129 /* ClipUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipUploader.swift; sourceTree = "<group>"; };
+		4E873AEC73F45A6C8C084822 /* AppAudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAudioCapture.swift; sourceTree = "<group>"; };
 		4F0AD2119401FCA49CCCB8C6 /* VoiceCommandListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCommandListener.swift; sourceTree = "<group>"; };
 		5C62F75B9A1FA57B6E7E7784 /* ScreenRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRecorder.swift; sourceTree = "<group>"; };
 		603764512FDC23A115801A2D /* ClipExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipExporter.swift; sourceTree = "<group>"; };
 		63EBCCDC60EE3BC764B001CC /* clip.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = clip.wav; sourceTree = "<group>"; };
 		70B1CF2C552DD6E18AB860C5 /* Clip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Clip.swift; sourceTree = "<group>"; };
 		7ADB129CD6DAA5BCD523CCE6 /* ClippyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClippyApp.swift; sourceTree = "<group>"; };
+		7C5BC3D93A81295794B1040E /* ClipRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipRenderer.swift; sourceTree = "<group>"; };
 		87DDE5CA00382C278600138F /* SoundPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundPlayer.swift; sourceTree = "<group>"; };
 		95E4F7684DF9D26F03004FF7 /* RecorderDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderDiagnostics.swift; sourceTree = "<group>"; };
 		99E278FEF9033D565B1C7088 /* DisplayManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayManager.swift; sourceTree = "<group>"; };
@@ -146,11 +152,14 @@
 		FACF9B6690026C030303850A /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				4E873AEC73F45A6C8C084822 /* AppAudioCapture.swift */,
 				D95CB99516DECBD7C3592452 /* AppCoordinator.swift */,
 				291705F3D4F90AE01D950B7E /* AudioDeviceManager.swift */,
 				603764512FDC23A115801A2D /* ClipExporter.swift */,
 				09CC1EB235F80564E4AA3346 /* ClipManager.swift */,
 				26BB7EBCDF7084F556D25C62 /* ClippyDebugLog.swift */,
+				7C5BC3D93A81295794B1040E /* ClipRenderer.swift */,
+				4D5B6B95FAF07A118FDAC129 /* ClipUploader.swift */,
 				99E278FEF9033D565B1C7088 /* DisplayManager.swift */,
 				196FA5A62A380F48651D7D04 /* HotkeyManager.swift */,
 				95E4F7684DF9D26F03004FF7 /* RecorderDiagnostics.swift */,
@@ -235,6 +244,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				314A0FABA05F8271A6952995 /* AppAudioCapture.swift in Sources */,
 				F4FD5C495709DF884F07A364 /* AppCoordinator.swift in Sources */,
 				7E6FB331F4040144DFE1B26E /* AppSettings.swift in Sources */,
 				79D668C6E0446411B4144FE4 /* AudioDeviceManager.swift in Sources */,
@@ -245,6 +255,8 @@
 				66BFDECD6611B8F87F73D82B /* ClipExporter.swift in Sources */,
 				8ECC8ED6E078AC371705DD3A /* ClipManager.swift in Sources */,
 				A3FFDAA5CAF47CB8FC916D2B /* ClipPlayerView.swift in Sources */,
+				D209DB5C025435246522FFE9 /* ClipRenderer.swift in Sources */,
+				5D9B9B7F98E701645E9AFAA6 /* ClipUploader.swift in Sources */,
 				4E52AB23E9C8163C8DE62231 /* ClippyApp.swift in Sources */,
 				0C129BB54E949CB49F7065C9 /* ClippyDebugLog.swift in Sources */,
 				9C4C5A20CFC3ECD2B8B1743B /* ContentView.swift in Sources */,

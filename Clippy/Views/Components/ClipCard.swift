@@ -31,13 +31,21 @@ struct ClipCard: View {
                     VStack {
                         Spacer()
                         HStack {
-                            Label(formatDuration(clip.duration), systemImage: "clock")
+                            Label(formatDuration(clip.effectiveDuration), systemImage: clip.isEdited ? "scissors" : "clock")
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                                 .background(.black.opacity(0.65))
                                 .clipShape(Capsule())
                             Spacer()
+                            if clip.upload != nil {
+                                Image(systemName: "link")
+                                    .font(.caption.weight(.bold))
+                                    .padding(6)
+                                    .background(.black.opacity(0.65))
+                                    .clipShape(Circle())
+                                    .help("Uploaded to clippy.asia")
+                            }
                         }
                         .padding(8)
                     }
@@ -88,8 +96,8 @@ struct ClipCard: View {
         .scaleEffect(isHovering ? 1.02 : 1)
         .animation(ClippyTheme.spring, value: isHovering)
         .onHover { isHovering = $0 }
-        .task {
-            thumbnail = await ThumbnailGenerator.shared.image(for: clip.fileURL)
+        .task(id: clip.trimRange.lowerBound) {
+            thumbnail = await ThumbnailGenerator.shared.image(for: clip.fileURL, at: clip.trimRange.lowerBound + 0.4)
         }
     }
 
@@ -122,12 +130,12 @@ struct ClippySecondaryButtonStyle: ButtonStyle {
 final class ThumbnailGenerator {
     static let shared = ThumbnailGenerator()
 
-    func image(for url: URL) async -> NSImage? {
+    func image(for url: URL, at seconds: TimeInterval = 0.4) async -> NSImage? {
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 480, height: 270)
-        let time = CMTime(seconds: 0.4, preferredTimescale: 600)
+        let time = CMTime(seconds: seconds, preferredTimescale: 600)
         return await withCheckedContinuation { continuation in
             generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, cgImage, _, _, _ in
                 if let cgImage {

@@ -130,6 +130,109 @@ enum ClipExporter {
         throw ExportError.noVideo
     }
 
+    struct ExportedStem {
+        let source: AudioStemSource
+        let url: URL
+    }
+
+    /// Exports each app's audio track for the same time range `export(segments:trimTo:outputURL:)` keeps,
+    /// one .m4a per app. Returns nothing unless every segment recorded per-app audio, so the stems always
+    /// add up to the full system audio of the clip.
+    static func exportStems(
+        segments: [RecordingSegment],
+        trimTo duration: TimeInterval,
+        outputPrefix: URL
+    ) async -> [ExportedStem] {
+        let valid = segments.filter { isValidSegmentFile(at: $0.url) }
+        guard !valid.isEmpty, valid.allSatisfy({ !$0.stems.isEmpty }) else { return [] }
+
+        var sources: [AudioStemSource] = []
+        for segment in valid {
+            for source in segment.stems where !sources.contains(where: { $0.id == source.id }) {
+                sources.append(source)
+            }
+        }
+
+        struct LoadedSegment {
+            /// Tracks only hold their asset weakly, so keep it alive until the export is done.
+            let asset: AVURLAsset
+            let duration: CMTime
+            let tracks: [String: AVAssetTrack]
+        }
+
+        // Mirror the segment walk in exportWithComposition so the timelines line up exactly.
+        var loaded: [LoadedSegment] = []
+        for segment in valid {
+            let asset = AVURLAsset(url: segment.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            let seconds = await resolvedDuration(for: segment, asset: asset)
+            guard seconds > 0.01,
+                  (try? await asset.loadTracks(withMediaType: .video).first) != nil else { continue }
+            let audio = ((try? await asset.loadTracks(withMediaType: .audio)) ?? []).sorted { $0.trackID < $1.trackID }
+            var tracks: [String: AVAssetTrack] = [:]
+            if audio.count == 2 + segment.stems.count {
+                for (index, source) in segment.stems.enumerated() {
+                    tracks[source.id] = audio[2 + index]
+                }
+            }
+            loaded.append(LoadedSegment(asset: asset, duration: CMTime(seconds: seconds, preferredTimescale: 60_000), tracks: tracks))
+        }
+        guard loaded.count == valid.count else { return [] }
+
+        let total = loaded.reduce(CMTime.zero) { $0 + $1.duration }
+        let keepSeconds = min(duration, total.seconds)
+        let timeRange = CMTimeRange(
+            start: CMTime(seconds: max(0, total.seconds - keepSeconds), preferredTimescale: 60_000),
+            duration: CMTime(seconds: keepSeconds, preferredTimescale: 60_000)
+        )
+
+        var exported: [ExportedStem] = []
+        for (index, source) in sources.enumerated() {
+            let composition = AVMutableComposition()
+            guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+                continue
+            }
+            var cursor = CMTime.zero
+            var inserted = false
+            for segment in loaded {
+                defer { cursor = cursor + segment.duration }
+                guard let sourceTrack = segment.tracks[source.id],
+                      let available = try? await sourceTrack.load(.timeRange) else { continue }
+                let range = CMTimeRangeGetIntersection(available, otherRange: CMTimeRange(start: .zero, duration: segment.duration))
+                guard range.duration.seconds > 0 else { continue }
+                do {
+                    try track.insertTimeRange(range, of: sourceTrack, at: cursor + range.start)
+                    inserted = true
+                } catch {
+                    continue
+                }
+            }
+            guard inserted else { continue }
+            if composition.duration < timeRange.end {
+                // Pad so the exported range is never cut short by trailing silence.
+                track.insertEmptyTimeRange(CMTimeRange(start: composition.duration, end: timeRange.end))
+            }
+
+            let url = URL(fileURLWithPath: outputPrefix.path + "_stem\(index).m4a")
+            try? FileManager.default.removeItem(at: url)
+            guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else { continue }
+            exporter.outputURL = url
+            exporter.outputFileType = .m4a
+            exporter.timeRange = timeRange
+            await exporter.exportAsync()
+            if exporter.status == .completed, fileSize(at: url) > 0 {
+                exported.append(ExportedStem(source: source, url: url))
+            } else {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        // Without the "Other apps" track the stems would be missing sound, so don't offer them at all.
+        guard exported.contains(where: { $0.source.id == AudioStemSource.otherID }) else {
+            exported.forEach { try? FileManager.default.removeItem(at: $0.url) }
+            return []
+        }
+        return exported
+    }
+
     private static func exportWithComposition(
         segments: [RecordingSegment],
         trimTo duration: TimeInterval,

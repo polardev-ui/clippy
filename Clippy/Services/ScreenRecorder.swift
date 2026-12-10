@@ -8,6 +8,8 @@ struct RecordingSegment {
     let startTime: Date
     let duration: TimeInterval
     let frameCount: Int
+    /// Per-app audio tracks in this segment, in track order after the system and microphone tracks.
+    var stems: [AudioStemSource] = []
 }
 
 enum ScreenRecorderError: LocalizedError {
@@ -74,6 +76,13 @@ private final class SegmentWriter: @unchecked Sendable {
     private var segmentMediaAnchor: CMTime?
     private var pausedForClip = false
     private var clipBoundaryWallTime: Date?
+
+    private var stemSources: [AudioStemSource] = []
+    private var stemInputs: [String: AVAssetWriterInput] = [:]
+    private var currentStemLayout: [AudioStemSource] = []
+    private var inputsWithSamples: Set<ObjectIdentifier> = []
+    /// Called on the writer queue whenever a segment's audio tracks are fixed, with the per-app tracks it will hold.
+    var onSegmentLayout: (([AudioStemSource]) -> Void)?
 
     private(set) var pendingFinalizationURLs: Set<URL> = []
     private(set) var currentSegmentURL: URL?
@@ -165,6 +174,9 @@ private final class SegmentWriter: @unchecked Sendable {
         videoInput = nil
         systemAudioInput = nil
         micAudioInput = nil
+        stemInputs = [:]
+        currentStemLayout = []
+        inputsWithSamples = []
 
         if let writer = try? AVAssetWriter(outputURL: url, fileType: .mov) {
             writer.shouldOptimizeForNetworkUse = false
@@ -183,6 +195,22 @@ private final class SegmentWriter: @unchecked Sendable {
         writeLock.lock()
         defer { writeLock.unlock() }
         processVideoLocked(sampleBuffer)
+    }
+
+    /// Sets the per-app audio sources to record. Takes effect from the next segment.
+    func setStemSources(_ sources: [AudioStemSource]) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        stemSources = sources
+    }
+
+    func processStemAudio(sourceID: String, _ sampleBuffer: CMSampleBuffer) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard !pausedForClip, !audioDisabled, let input = stemInputs[sourceID] else { return }
+        guard isValidAudioSample(sampleBuffer),
+              let pcm = SegmentAudioConverter.normalizedPCM(from: sampleBuffer) else { return }
+        appendPCM(pcm, from: sampleBuffer, to: input, countsFailures: false, dropsEarlySamples: true)
     }
 
     func processSystemAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -276,7 +304,7 @@ private final class SegmentWriter: @unchecked Sendable {
         logAudioFormatOnce(sampleBuffer, track: .system)
         systemAudioReceivedCount += 1
         guard let pcm = SegmentAudioConverter.normalizedPCM(from: sampleBuffer) else { return }
-        if appendPCM(pcm, from: sampleBuffer, to: .system) {
+        if let input = systemAudioInput, appendPCM(pcm, from: sampleBuffer, to: input) {
             systemAudioWritten += 1
         }
     }
@@ -292,7 +320,7 @@ private final class SegmentWriter: @unchecked Sendable {
             return
         }
         micCachedCount += 1
-        if appendPCM(pcm, from: sampleBuffer, to: .microphone) {
+        if let input = micAudioInput, appendPCM(pcm, from: sampleBuffer, to: input) {
             micAudioWritten += 1
         }
     }
@@ -303,7 +331,9 @@ private final class SegmentWriter: @unchecked Sendable {
     private func appendPCM(
         _ pcm: AVAudioPCMBuffer,
         from sampleBuffer: CMSampleBuffer,
-        to track: SegmentAudioTrack
+        to input: AVAssetWriterInput,
+        countsFailures: Bool = true,
+        dropsEarlySamples: Bool = false
     ) -> Bool {
         if let boundary = clipBoundaryWallTime, Date() >= boundary { return false }
         guard !pausedForClip, !audioDisabled else { return false }
@@ -313,15 +343,14 @@ private final class SegmentWriter: @unchecked Sendable {
         startSessionIfNeeded(on: writer)
         guard hasStartedSession, segmentMediaAnchor != nil else { return false }
 
-        let input: AVAssetWriterInput?
-        switch track {
-        case .system: input = systemAudioInput
-        case .microphone: input = micAudioInput
-        }
-        guard let input, input.isReadyForMoreMediaData else { return false }
+        guard input.isReadyForMoreMediaData else { return false }
 
-        guard let base = segmentMediaAnchor,
-              let copy = CapturePipeline.copySampleBuffer(sampleBuffer),
+        guard let base = segmentMediaAnchor else { return false }
+        if dropsEarlySamples,
+           CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sampleBuffer), base) < 0 {
+            return false
+        }
+        guard let copy = CapturePipeline.copySampleBuffer(sampleBuffer),
               let retimed = retimestampAudio(copy, base: base) else {
             return false
         }
@@ -339,10 +368,12 @@ private final class SegmentWriter: @unchecked Sendable {
         }
 
         if input.append(prepared) {
-            audioFailureCount = 0
+            inputsWithSamples.insert(ObjectIdentifier(input))
+            if countsFailures { audioFailureCount = 0 }
             return true
         }
 
+        guard countsFailures else { return false }
         audioFailureCount += 1
         if audioFailureCount >= 30 {
             disableAudio(reason: writer.error?.localizedDescription ?? "append failed")
@@ -355,8 +386,10 @@ private final class SegmentWriter: @unchecked Sendable {
         audioDisabled = true
         systemAudioInput?.markAsFinished()
         micAudioInput?.markAsFinished()
+        stemInputs.values.forEach { $0.markAsFinished() }
         systemAudioInput = nil
         micAudioInput = nil
+        stemInputs = [:]
         logSegment("Audio disabled: \(reason)")
     }
 
@@ -409,10 +442,12 @@ private final class SegmentWriter: @unchecked Sendable {
         videoInput?.markAsFinished()
         systemAudioInput?.markAsFinished()
         micAudioInput?.markAsFinished()
+        stemInputs.values.forEach { $0.markAsFinished() }
         self.writer = nil
         videoInput = nil
         systemAudioInput = nil
         micAudioInput = nil
+        stemInputs = [:]
         segmentURL = nil
         hasStartedSession = false
         segmentMediaAnchor = nil
@@ -435,6 +470,35 @@ private final class SegmentWriter: @unchecked Sendable {
         }
         if micAudioInput == nil {
             micAudioInput = makePCMAudioInput(on: writer)
+        }
+        // Per-app tracks only make sense when the system and mic tracks exist, since stems are
+        // identified by their position after those two.
+        guard systemAudioInput != nil, micAudioInput != nil, stemInputs.isEmpty else { return }
+        var layout: [AudioStemSource] = []
+        for source in stemSources {
+            guard let input = makePCMAudioInput(on: writer) else { break }
+            stemInputs[source.id] = input
+            layout.append(source)
+        }
+        currentStemLayout = layout
+        onSegmentLayout?(layout)
+    }
+
+    /// Writes a few milliseconds of silence to audio inputs that received nothing, so every
+    /// track is present in the file and per-app tracks keep their positions.
+    private func padEmptyAudioInputs() {
+        let inputs = [systemAudioInput, micAudioInput].compactMap { $0 } + currentStemLayout.compactMap { stemInputs[$0.id] }
+        for input in inputs where !inputsWithSamples.contains(ObjectIdentifier(input)) {
+            guard input.isReadyForMoreMediaData,
+                  let silence = SegmentAudioConverter.silence(frames: 480),
+                  let sample = SegmentAudioConverter.makeSampleBuffer(
+                    from: silence,
+                    presentationTime: .zero,
+                    duration: CMTime(value: 480, timescale: 48_000)
+                  ) else { continue }
+            if input.append(sample) {
+                inputsWithSamples.insert(ObjectIdentifier(input))
+            }
         }
     }
 
@@ -557,16 +621,23 @@ private final class SegmentWriter: @unchecked Sendable {
         let startedAt = segmentStartedAt
         let framesWritten = frameIndex
         let hadSession = hasStartedSession
+        let stemLayout = currentStemLayout
         pendingFinalizationURLs.insert(url)
         currentSegmentURL = nil
 
+        if hadSession, writer.status == .writing, !audioDisabled {
+            padEmptyAudioInputs()
+        }
         videoInput?.markAsFinished()
         systemAudioInput?.markAsFinished()
         micAudioInput?.markAsFinished()
+        stemInputs.values.forEach { $0.markAsFinished() }
         self.writer = nil
         videoInput = nil
         systemAudioInput = nil
         micAudioInput = nil
+        stemInputs = [:]
+        currentStemLayout = []
         segmentURL = nil
         hasStartedSession = false
 
@@ -590,7 +661,15 @@ private final class SegmentWriter: @unchecked Sendable {
                 )
                 let measured = ClipExporter.measuredDurationSync(at: url)
                     ?? max(Double(framesWritten) / Double(self.captureFPS), 0.1)
-                segment = RecordingSegment(url: url, startTime: startedAt, duration: measured, frameCount: Int(framesWritten))
+                // Only trust the per-app layout if every expected track made it into the file.
+                let stems = audioTracks == 2 + stemLayout.count ? stemLayout : []
+                segment = RecordingSegment(
+                    url: url,
+                    startTime: startedAt,
+                    duration: measured,
+                    frameCount: Int(framesWritten),
+                    stems: stems
+                )
             } else {
                 try? FileManager.default.removeItem(at: url)
                 segment = nil
@@ -634,6 +713,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     private var segmentWriter: SegmentWriter?
     private nonisolated(unsafe) var captureWriter: SegmentWriter?
+    private var appAudio: AppAudioCapture?
     private var bufferTicker: Task<Void, Never>?
     private var lastBufferMaintenance = Date.distantPast
     private let bufferMaintenanceInterval: TimeInterval = 5
@@ -781,6 +861,18 @@ final class ScreenRecorder: NSObject, ObservableObject {
             writer.onMicrophoneSample = { sampleBuffer in
                 VoiceCommandListener.shared.ingestSharedCaptureMicrophoneSampleNonisolated(sampleBuffer)
             }
+            let appAudio = AppAudioCapture(display: display) { [weak writer] sourceID, sampleBuffer in
+                writer?.processStemAudio(sourceID: sourceID, sampleBuffer)
+            }
+            appAudio.onSourcesChanged = { [weak writer] sources in
+                writer?.setStemSources(sources)
+            }
+            writer.onSegmentLayout = { [weak appAudio] layout in
+                Task { @MainActor in
+                    appAudio?.segmentLayoutChanged(layout)
+                }
+            }
+            self.appAudio = appAudio
             segmentWriter = writer
             captureWriter = writer
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: CapturePipeline.writerQueue)
@@ -801,6 +893,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
             try await stream.startCapture()
             self.stream = stream
             isCapturing = true
+            await appAudio.start()
             statusMessage = "Buffering \(displayName)…"
             startBufferTicker()
             await VoiceCommandListener.shared.enableSharedCaptureMicrophoneIfNeeded()
@@ -814,6 +907,8 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     func stopCapture() async {
         bufferTicker?.cancel()
+        await appAudio?.stop()
+        appAudio = nil
         if let stream {
             try? await stream.stopCapture()
         }
@@ -829,6 +924,8 @@ final class ScreenRecorder: NSObject, ObservableObject {
     struct ClipResult {
         let url: URL
         let duration: TimeInterval
+        /// Per-app audio for the same time range as `url`, if every segment in the clip had it.
+        let stems: [ClipExporter.ExportedStem]
     }
 
     func createClip(maxDuration: TimeInterval) async throws -> ClipResult {
@@ -883,12 +980,19 @@ final class ScreenRecorder: NSObject, ObservableObject {
         let exportedDuration = await ClipExporter.measuredDuration(at: exportURL) ?? targetDuration
         let clipDuration = min(maxDuration, exportedDuration)
 
+        let stems = await ClipExporter.exportStems(
+            segments: sourceSegments,
+            trimTo: targetDuration,
+            outputPrefix: exportURL.deletingPathExtension()
+        )
+        logRecorder("Exported \(stems.count) per-app audio track(s): \(stems.map(\.source.name).joined(separator: ", "))")
+
         resumeCaptureAfterClip()
         updateBufferState()
 
         lastClipDebugSummary = "Clip OK — \(String(format: "%.1f", clipDuration))s (target \(Int(maxDuration))s) from \(sourceSegments.count) segment(s)"
         logRecorder(lastClipDebugSummary)
-        return ClipResult(url: exportURL, duration: clipDuration)
+        return ClipResult(url: exportURL, duration: clipDuration, stems: stems)
     }
 
     private func waitForPendingFinalizations(timeout: TimeInterval) async {
@@ -924,7 +1028,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
         for segment in segments {
             byURL[segment.url] = refreshedSegment(segment)
         }
-        for segment in discoverSegmentsOnDisk() {
+        for segment in discoverSegmentsOnDisk() where byURL[segment.url] == nil {
             byURL[segment.url] = refreshedSegment(segment)
         }
 
@@ -948,7 +1052,8 @@ final class ScreenRecorder: NSObject, ObservableObject {
             url: segment.url,
             startTime: segment.startTime,
             duration: measured,
-            frameCount: segment.frameCount
+            frameCount: segment.frameCount,
+            stems: segment.stems
         )
     }
 

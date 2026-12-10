@@ -36,7 +36,7 @@ final class ClipManager: ObservableObject {
             .sorted { $0.createdAt > $1.createdAt }
     }
 
-    func addClip(from sourceURL: URL, duration: TimeInterval) async throws -> Clip {
+    func addClip(from sourceURL: URL, duration: TimeInterval, stems: [ClipExporter.ExportedStem] = []) async throws -> Clip {
         guard await ClipExporter.isPlayableVideo(at: sourceURL) else {
             throw ClipManagerError.unplayableExport
         }
@@ -50,7 +50,8 @@ final class ClipManager: ObservableObject {
             try? FileManager.default.removeItem(at: destination)
             throw ClipManagerError.unplayableExport
         }
-        let clip = Clip(duration: duration, fileName: fileName)
+        var clip = Clip(duration: duration, fileName: fileName)
+        clip.audioStems = copyStems(stems, for: clip)
         clips.insert(clip, at: 0)
         saveIndex()
         return clip
@@ -64,8 +65,44 @@ final class ClipManager: ObservableObject {
         }
     }
 
+    private func copyStems(_ stems: [ClipExporter.ExportedStem], for clip: Clip) -> [ClipAudioStem]? {
+        guard !stems.isEmpty else { return nil }
+        try? FileManager.default.createDirectory(at: clip.stemsDirectory, withIntermediateDirectories: true)
+        var copied: [ClipAudioStem] = []
+        for (index, stem) in stems.enumerated() {
+            let fileName = "\(index).m4a"
+            let destination = clip.stemsDirectory.appendingPathComponent(fileName)
+            try? FileManager.default.removeItem(at: destination)
+            guard (try? FileManager.default.copyItem(at: stem.url, to: destination)) != nil else { continue }
+            copied.append(ClipAudioStem(id: stem.source.id, name: stem.source.name, bundleID: stem.source.bundleID, fileName: fileName))
+        }
+        guard copied.contains(where: { $0.id == AudioStemSource.otherID }) else {
+            try? FileManager.default.removeItem(at: clip.stemsDirectory)
+            return nil
+        }
+        return copied
+    }
+
+    func clip(withID id: UUID) -> Clip? {
+        clips.first { $0.id == id }
+    }
+
+    func saveEdit(_ edit: ClipEdit?, for clipID: UUID) {
+        guard let index = clips.firstIndex(where: { $0.id == clipID }) else { return }
+        let duration = clips[index].duration
+        clips[index].edit = edit.flatMap { $0.isNeutral(forDuration: duration) ? nil : $0 }
+        saveIndex()
+    }
+
+    func setUpload(_ upload: ClipUploadInfo, for clipID: UUID) {
+        guard let index = clips.firstIndex(where: { $0.id == clipID }) else { return }
+        clips[index].upload = upload
+        saveIndex()
+    }
+
     func deleteClip(_ clip: Clip) {
         try? FileManager.default.removeItem(at: clip.fileURL)
+        try? FileManager.default.removeItem(at: clip.stemsDirectory)
         clips.removeAll { $0.id == clip.id }
         saveIndex()
     }
@@ -80,13 +117,34 @@ final class ClipManager: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([clip.fileURL])
     }
 
-    func exportClip(_ clip: Clip) {
+    /// Saves the clip to a file the user picks. Edited clips are rendered with their trim and volumes.
+    func exportClip(_ clip: Clip, edit: ClipEdit? = nil, onError: ((String) -> Void)? = nil) {
+        let edit = edit ?? clip.edit
+        let needsRender = edit.map { !$0.isNeutral(forDuration: clip.duration) } ?? false
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.quickTimeMovie]
-        panel.nameFieldStringValue = clip.fileName
+        panel.allowedContentTypes = needsRender ? [.mpeg4Movie] : [.quickTimeMovie]
+        let baseName = clip.title
+            .components(separatedBy: CharacterSet(charactersIn: "/:\\"))
+            .joined(separator: "-")
+        panel.nameFieldStringValue = baseName + (needsRender ? ".mp4" : ".mov")
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            try? FileManager.default.copyItem(at: clip.fileURL, to: url)
+            try? FileManager.default.removeItem(at: url)
+            guard needsRender, let edit else {
+                do {
+                    try FileManager.default.copyItem(at: clip.fileURL, to: url)
+                } catch {
+                    onError?(error.localizedDescription)
+                }
+                return
+            }
+            Task { @MainActor in
+                do {
+                    try await ClipRenderer.render(clip: clip, edit: edit, to: url, purpose: .file)
+                } catch {
+                    onError?(error.localizedDescription)
+                }
+            }
         }
     }
 

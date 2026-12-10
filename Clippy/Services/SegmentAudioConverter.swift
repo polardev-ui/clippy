@@ -20,6 +20,15 @@ enum SegmentAudioConverter {
         interleaved: false
     )!
 
+    /// A zero-filled buffer in the segment writer's target format.
+    static func silence(frames: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: frames),
+              let data = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frames
+        data.update(repeating: 0, count: Int(frames) * Int(targetFormat.channelCount))
+        return buffer
+    }
+
     static func normalizedPCM(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
         guard CMSampleBufferIsValid(sampleBuffer) else { return nil }
         if !CMSampleBufferDataIsReady(sampleBuffer) {

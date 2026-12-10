@@ -157,8 +157,9 @@ final class AppCoordinator: ObservableObject {
 
         do {
             let result = try await recorder.createClip(maxDuration: settings.clipDuration.seconds)
-            let clip = try await clips.addClip(from: result.url, duration: result.duration)
+            let clip = try await clips.addClip(from: result.url, duration: result.duration, stems: result.stems)
             try? FileManager.default.removeItem(at: result.url)
+            result.stems.forEach { try? FileManager.default.removeItem(at: $0.url) }
             lastClip = clip
             ClippyDebugLog.shared.log("Clip", "Saved clip \(clip.fileName) duration=\(result.duration)s")
             withAnimation(ClippyTheme.springBouncy) {
