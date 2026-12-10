@@ -829,7 +829,17 @@ final class ScreenRecorder: NSObject, ObservableObject {
             config.minimumFrameInterval = frameRate.minimumFrameInterval
             config.queueDepth = 8
             config.capturesAudio = true
-            config.captureMicrophone = true
+            // ScreenCaptureKit fails the whole stream ("user declined TCCs") when it is
+            // asked to capture the microphone without Microphone permission, and it never
+            // asks for that permission itself. Ask first, and capture without the mic if refused.
+            var micAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                micAllowed = await AVCaptureDevice.requestAccess(for: .audio)
+            }
+            if !micAllowed {
+                logRecorder("Microphone access not granted; capturing without the microphone")
+            }
+            config.captureMicrophone = micAllowed
             config.sampleRate = 48_000
             config.channelCount = 2
             config.excludesCurrentProcessAudio = true
